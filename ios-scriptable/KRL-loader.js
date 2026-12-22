@@ -33,8 +33,12 @@ async function download() {
   return text;
 }
 
+// Opening the script in Scriptable and pressing play always fetches a fresh
+// copy: that is the "update now" button, without waiting out the cache.
+const runningInWidget = typeof config !== "undefined" && config.runsInWidget;
+
 let code = null;
-if (cachedAgeSec() < MAX_AGE_SEC) {
+if (runningInWidget && cachedAgeSec() < MAX_AGE_SEC) {
   code = fm.readString(cachePath);
 } else {
   try {

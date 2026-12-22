@@ -50,6 +50,16 @@ ok("warm run still renders", rendered(t2));
 ok("warm run does not re-download",
    REQUESTED.filter(function (u) { return u.indexOf("KRL.js") >= 0; }).length === 0);
 
+// 2b. opening it in Scriptable (not as a widget) must fetch a fresh copy, so
+// there is a way to pull an update without waiting out the cache.
+LOG = []; REQUESTED = [];
+args = { widgetParameter: "THB" };
+config = { runsInWidget: false, widgetFamily: "medium" };
+new Function("return (async () => {" + LOADER + "\n})()")().then(function(){}, function(){});
+drainMicrotasks();
+ok("running it in-app re-downloads",
+   REQUESTED.filter(function (u) { return u.indexOf("KRL.js") >= 0; }).length === 1);
+
 // 3. offline, but a cached copy exists
 SOURCE_FAILS = true;
 var t3 = runLoader();
