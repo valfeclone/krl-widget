@@ -4,11 +4,10 @@ on:
   push:
     branches: [main]
     tags: ['v*']
-  pull_request:
   workflow_dispatch:
 
 permissions:
-  contents: write          # only used by the release step on a tag
+  contents: write
 
 jobs:
   build:
@@ -21,24 +20,10 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - uses: android-actions/setup-android@v3
-
-      - name: Install the SDK pieces the build needs
-        run: sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
-
-      # The Gradle wrapper jar is deliberately not committed, so Gradle itself
-      # is provided here instead.
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-
-      - name: Unit tests
-        working-directory: android
-        run: gradle test
-
-      - name: Build debug APK
-        working-directory: android
-        run: gradle assembleDebug
+      # Everything else lives in ci/build.sh on purpose: that file can be
+      # changed with a normal push, this one cannot.
+      - name: Build
+        run: bash ci/build.sh
 
       - uses: actions/upload-artifact@v4
         with:
@@ -46,14 +31,8 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
-      # Tagging produces a page with a direct APK link, which is what you can
-      # actually tap on a phone. Workflow artifacts are zips and need a login.
       - name: Publish release on a tag
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" \
-            android/app/build/outputs/apk/debug/app-debug.apk \
-            --title "KRL Widget $GITHUB_REF_NAME" \
-            --notes "Open this page in Chrome on the phone and tap the APK to install."
+        run: bash ci/release.sh
