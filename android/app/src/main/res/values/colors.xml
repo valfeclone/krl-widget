@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg_top">#FF101826</color>
-    <color name="bg_bottom">#FF1B2435</color>
-    <color name="fg">#FFFFFFFF</color>
-    <color name="dim">#FF8D9BB5</color>
-    <color name="accent">#FF5AD1A0</color>
+    <!-- Soft pink. Text is checked against the darker end of the gradient:
+         fg 10.2:1, dim 4.6:1, accent 5.0:1 - all clear WCAG AA for small text. -->
+    <color name="bg_top">#FFFFE8F0</color>
+    <color name="bg_bottom">#FFFFCFE0</color>
+    <color name="fg">#FF3D2430</color>
+    <color name="dim">#FF7D5465</color>
+    <color name="accent">#FFB0124E</color>
 </resources>

@@ -31,9 +31,14 @@ object Core {
     const val MAX_DIRECTIONS = 3
     const val EVENING_FLIP_HOUR = 15
 
+    /**
+     * The official line colours, darkened just enough to clear 3:1 against the
+     * pink background. Hue and saturation are unchanged, so each line still
+     * reads as itself; the pale blue and green would otherwise vanish.
+     */
     val LINE_COLORS = mapOf(
-        "C" to "#25B8EB", "B" to "#EE3D43", "R" to "#96C83E",
-        "T" to "#C15F28", "TP" to "#ED4F98", "A" to "#262262"
+        "C" to "#1086AE", "B" to "#ED2F36", "R" to "#648726",
+        "T" to "#C15F28", "TP" to "#E92781", "A" to "#262262"
     )
 
     // ---------------------------------------------------------------------
@@ -222,16 +227,41 @@ object Core {
      * is what distinguishes "toward A" from "coming from A" on a line that
      * serves both.
      */
-    fun matchDirection(dirs: List<Direction>, nextStopName: String?, finalName: String?): Direction? {
+    fun matchDirections(
+        dirs: List<Direction>, nextStopName: String?, finalName: String?
+    ): List<Direction> {
         val want = norm(nextStopName)
-        if (want.isEmpty()) return null
-        dirs.firstOrNull { d -> d.label.any { norm(it) == want } }?.let { return it }
         val wantFinal = norm(finalName)
-        if (wantFinal.isNotEmpty()) {
-            dirs.firstOrNull { d -> d.label.any { norm(it) == wantFinal } }?.let { return it }
-            dirs.firstOrNull { d -> d.deps.any { norm(it.boundFor) == wantFinal } }?.let { return it }
+        val hit = LinkedHashSet<Direction>()
+        if (want.isNotEmpty()) {
+            dirs.filter { d -> d.label.any { norm(it) == want } }.forEach { hit.add(it) }
         }
-        return null
+        if (wantFinal.isNotEmpty()) {
+            dirs.filter { d -> d.label.any { norm(it) == wantFinal } }.forEach { hit.add(it) }
+            dirs.filter { d -> d.deps.any { norm(it.boundFor) == wantFinal } }.forEach { hit.add(it) }
+        }
+        return hit.toList()
+    }
+
+    fun matchDirection(dirs: List<Direction>, nextStopName: String?, finalName: String?): Direction? =
+        matchDirections(dirs, nextStopName, finalName).firstOrNull()
+
+    /**
+     * More than one direction can legitimately serve the same destination -- at
+     * Kampung Bandan two of them are labelled "Jakarta Kota", and one is a
+     * single working a day. Prefer whichever actually has a train due, so a
+     * nominal service cannot hide the one that runs.
+     */
+    fun pickDirection(
+        dirs: List<Direction>, toward: Toward?, nowMin: Int, horizon: Int = HORIZON_MIN
+    ): Direction? {
+        if (toward == null) return null
+        val matches = matchDirections(dirs, toward.nextStop, toward.finalName)
+        if (matches.isEmpty()) return null
+        return matches
+            .mapNotNull { d -> nextFrom(d.deps, nowMin, 1, horizon).firstOrNull()?.let { d to it.minute } }
+            .minByOrNull { it.second }?.first
+            ?: matches.first()
     }
 
     fun haversineKm(aLat: Double, aLon: Double, bLat: Double, bLon: Double): Double {
@@ -279,6 +309,80 @@ object Core {
     }
 
     // ---------------------------------------------------------------------
+    // Several stations at once
+    // ---------------------------------------------------------------------
+    const val MAX_STATIONS = 5
+
+    data class Spec(val origin: String?, val toward: String?, val commute: Boolean)
+
+    data class StationRow(
+        val station: String, val boundFor: String?, val time: String?, val inMin: Int?,
+        val lineCode: String?, val lineColor: String, val platform: String?,
+        val heading: String?, val matched: Boolean, val empty: Boolean
+    )
+
+    data class MultiModel(val clock: String, val rows: List<StationRow>)
+
+    /**
+     * A config can name several stations, comma separated: "SUD,KPB,THB", or
+     * with a direction each: "SUD>BOO,KPB>BOO".
+     */
+    fun parseConfig(raw: String?): List<Spec> =
+        (raw ?: "").split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .map { part ->
+                when {
+                    part.contains("<>") -> {
+                        val p = part.split("<>")
+                        Spec(p[0].trim(), p.getOrNull(1)?.trim(), true)
+                    }
+                    part.contains(">") -> {
+                        val p = part.split(">")
+                        Spec(p[0].trim(), p.getOrNull(1)?.trim(), false)
+                    }
+                    else -> Spec(part, null, false)
+                }
+            }
+
+    /** One line per station: the next train, and where it is going. */
+    fun buildStationRow(
+        stationName: String, dirs: List<Direction>, nowMin: Int,
+        toward: Toward?, horizon: Int = HORIZON_MIN
+    ): StationRow {
+        val dir = pickDirection(dirs, toward, nowMin, horizon)
+        val best: Pair<Direction, Departure>? = if (dir != null) {
+            nextFrom(dir.deps, nowMin, 1, horizon).firstOrNull()?.let { dir to it }
+        } else {
+            // No direction asked for, so the soonest train in any direction wins.
+            dirs.mapNotNull { d -> nextFrom(d.deps, nowMin, 1, horizon).firstOrNull()?.let { d to it } }
+                .minByOrNull { it.second.minute }
+        }
+        if (best == null) {
+            return StationRow(
+                stationName, null, null, null, null, "#888888", null, null, dir != null, true
+            )
+        }
+        val (g, dep) = best
+        return StationRow(
+            station = stationName,
+            boundFor = dep.boundFor,
+            time = hhmm(dep.minute),
+            inMin = dep.minute - nowMin,
+            lineCode = g.lineCode,
+            lineColor = LINE_COLORS[g.lineCode] ?: "#888888",
+            platform = g.platform,
+            heading = g.label.take(2).joinToString(" \u00b7 "),
+            matched = dir != null,
+            empty = false
+        )
+    }
+
+    /** Configured order is kept on purpose: the list reads the way it was typed. */
+    fun buildMultiModel(rows: List<StationRow?>, nowMin: Int) =
+        MultiModel(hhmm(nowMin), rows.filterNotNull())
+
+    // ---------------------------------------------------------------------
     // Commute mode: before the flip hour she is leaving A for B, after it she
     // is leaving B for A. One short config covers both halves of her day.
     // ---------------------------------------------------------------------
@@ -303,7 +407,7 @@ object Core {
         var shown = dirs
         var matched: Direction? = null
         if (toward != null) {
-            matched = matchDirection(dirs, toward.nextStop, toward.finalName)
+            matched = pickDirection(dirs, toward, nowMin, horizon)
             if (matched != null) shown = listOf(matched)
         }
 

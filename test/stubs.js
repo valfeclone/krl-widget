@@ -18,6 +18,10 @@ var FileManager = {
 
 // Ordered most-specific-first: every timetable URL also contains "/stations".
 var FIXTURES = [
+  // Station-specific first, so a multi-station widget gets the right data
+  // for each stop rather than Tanah Abang three times over.
+  ["/KCI/SUD/timetable", "fixtures/grouped-SUD.json"],
+  ["/KCI/KPB/timetable", "fixtures/grouped-KPB.json"],
   ["timetable/grouped", "fixtures/grouped-THB.json"],
   ["/density",          "fixtures/density-THB.json"],
   ["/headway",          "fixtures/headway-THB.json"],

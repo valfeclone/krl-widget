@@ -78,8 +78,10 @@ async function resolveOrigin(token, stations) {
 // ---------------------------------------------------------------------------
 // Drawing
 // ---------------------------------------------------------------------------
-const BG_TOP = new Color("#101826"), BG_BOT = new Color("#1b2435");
-const FG = new Color("#ffffff"), DIM = new Color("#8d9bb5"), ACCENT = new Color("#5ad1a0");
+// Soft pink. Text colours are checked against the darker end of the gradient:
+// FG 10.2:1, DIM 4.6:1, ACCENT 5.0:1 -- all clear WCAG AA for small text.
+const BG_TOP = new Color("#ffe8f0"), BG_BOT = new Color("#ffcfe0");
+const FG = new Color("#3d2430"), DIM = new Color("#7d5465"), ACCENT = new Color("#b0124e");
 
 function bg() {
   const g = new LinearGradient();
@@ -176,6 +178,62 @@ function render(model, size, note) {
   return w;
 }
 
+// Several stations at once: one line each, so you can see at a glance which
+// one is worth walking to.
+function renderMulti(model, size, note) {
+  const w = new ListWidget();
+  w.backgroundGradient = bg();
+  w.setPadding(12, 13, 12, 13);
+
+  const compact = size === "small";
+  const maxRows = compact ? 3 : size === "large" ? 6 : 4;
+  const showTime = size === "large";
+
+  const top = w.addStack();
+  top.centerAlignContent();
+  txt(top, model.rows.length + " stasiun", compact ? 12 : 14, FG, true);
+  top.addSpacer();
+  txt(top, model.clock, compact ? 11 : 12, DIM);
+  w.addSpacer(compact ? 5 : 7);
+
+  if (!model.rows.length) {
+    txt(w, "Tidak ada stasiun yang dikenali.", 11, DIM);
+  }
+
+  model.rows.slice(0, maxRows).forEach((r, i) => {
+    if (i) w.addSpacer(compact ? 4 : 5);
+    const row = w.addStack();
+    row.centerAlignContent();
+
+    const bar = row.addStack();
+    bar.size = new Size(3, compact ? 11 : 13);
+    bar.backgroundColor = new Color(r.lineColor);
+    bar.cornerRadius = 1.5;
+    row.addSpacer(6);
+
+    txt(row, r.station, compact ? 11 : 12, FG, true);
+    row.addSpacer();
+
+    if (r.empty) {
+      txt(row, "selesai", compact ? 10 : 11, DIM);
+      return;
+    }
+    if (!compact) {
+      txt(row, r.boundFor, 11, DIM);
+      row.addSpacer(8);
+    }
+    if (showTime) { txt(row, r.time, 11, DIM); row.addSpacer(8); }
+    const t = txt(row, countdown(r.inMin), compact ? 11 : 12,
+                  r.inMin <= 3 ? ACCENT : FG, true);
+    t.rightAlignText();
+  });
+
+  w.addSpacer();
+  txt(w, note || "Commuter Line", 9, DIM);
+  w.refreshAfterDate = new Date(Date.now() + 60 * 1000);
+  return w;
+}
+
 function errorWidget(message) {
   const w = new ListWidget();
   w.backgroundGradient = bg();
@@ -189,6 +247,26 @@ function errorWidget(message) {
   return w;
 }
 
+// Finding which way is "toward X" needs the real route: its first hop is what
+// the direction labels can be matched against.
+async function resolveToward(stations, towardTok, originCode) {
+  if (!towardTok) return { toward: null, fare: null, destMissing: false };
+  const dest = findStation(stations, towardTok);
+  if (!dest) return { toward: null, fare: null, destMissing: true };
+  try {
+    const r = await api.route(originCode, dest.code);
+    const leg = r.legs && r.legs[0];
+    const hop = leg && leg.stops && leg.stops[1] ? leg.stops[1].name : dest.name;
+    return {
+      toward: { nextStop: hop, finalName: dest.name },
+      fare: { total: r.totalFare, transfers: r.transferCount },
+      destMissing: false,
+    };
+  } catch (e) {
+    return { toward: { nextStop: dest.name, finalName: dest.name }, fare: null, destMissing: false };
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------------------
@@ -197,10 +275,31 @@ async function main() {
   const size = config.widgetFamily || "medium";
   let w;
   try {
-    const cfg = parseParam(param);
+    const specs = parseConfig(param);
     const nowMin = nowMinutes();
     const day = dayType();
     const stations = await api.stations();
+
+    if (specs.length > 1) {
+      const rows = [];
+      for (const spec of specs) {
+        const leg = resolveCommute(spec, nowMin);
+        const origin = await resolveOrigin(leg.origin, stations);
+        if (!origin) { rows.push(null); continue; }
+        const grouped = await api.day(origin.code, day);
+        const { toward } = await resolveToward(stations, leg.toward, origin.code);
+        rows.push(buildStationRow({
+          stationName: origin.name, groups: allGroups(grouped), nowMin, toward,
+        }));
+      }
+      const missing = rows.filter((r) => !r).length;
+      w = renderMulti(buildMultiModel(rows, nowMin), size,
+                      missing ? missing + " stasiun tidak dikenali" : null);
+      finish(w, size);
+      return;
+    }
+
+    const cfg = specs[0] || parseParam("THB");
 
     const { origin: originTok, toward: towardTok } = resolveCommute(cfg, nowMin);
     const origin = await resolveOrigin(originTok, stations);
@@ -213,24 +312,7 @@ async function main() {
       api.headway(origin.code).catch(() => null),
     ]);
 
-    let toward = null, fare = null, destMissing = false;
-    if (towardTok) {
-      const dest = findStation(stations, towardTok);
-      if (!dest) destMissing = true;
-      if (dest) {
-        try {
-          const r = await api.route(origin.code, dest.code);
-          const leg = r.legs && r.legs[0];
-          toward = {
-            nextStop: leg && leg.stops && leg.stops[1] ? leg.stops[1].name : dest.name,
-            finalName: dest.name,
-          };
-          fare = { total: r.totalFare, transfers: r.transferCount };
-        } catch (e) {
-          toward = { nextStop: dest.name, finalName: dest.name };
-        }
-      }
-    }
+    const { toward, fare, destMissing } = await resolveToward(stations, towardTok, origin.code);
 
     const model = buildModel({
       stationName: origin.name,
@@ -253,6 +335,10 @@ async function main() {
     w = errorWidget(String(e && e.message ? e.message : e));
   }
 
+  finish(w, size);
+}
+
+function finish(w, size) {
   if (config.runsInWidget) Script.setWidget(w);
   else if (size === "small") w.presentSmall();
   else if (size === "large") w.presentLarge();

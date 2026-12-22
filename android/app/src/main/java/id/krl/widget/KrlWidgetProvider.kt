@@ -99,8 +99,8 @@ class KrlWidgetProvider : AppWidgetProvider() {
         val views = RemoteViews(context.packageName, R.layout.widget_krl)
         views.setOnClickPendingIntent(R.id.root, pi(context, ACTION_REFRESH))
 
-        val originPref = Prefs.origin(context, widgetId)
-        if (originPref.isBlank()) {
+        val configStr = Prefs.config(context, widgetId)
+        if (configStr.isBlank()) {
             views.setTextViewText(R.id.station, "KRL")
             views.setTextViewText(R.id.clock, "")
             showNote(views, "Ketuk & tahan → Ubah, untuk memilih stasiun.")
@@ -113,11 +113,16 @@ class KrlWidgetProvider : AppWidgetProvider() {
             val nowMin = Core.nowMinutes()
             val day = Core.dayType()
             val stations = api.stations()
+            val specs = Core.parseConfig(configStr)
 
-            val leg = Core.resolveCommute(
-                originPref, Prefs.toward(context, widgetId),
-                Prefs.commute(context, widgetId), nowMin
-            )
+            if (specs.size > 1) {
+                bindMulti(context, views, api, stations, specs, nowMin, day)
+                mgr.updateAppWidget(widgetId, views)
+                return
+            }
+
+            val spec = specs.firstOrNull() ?: Core.Spec("THB", null, false)
+            val leg = Core.resolveCommute(spec.origin, spec.toward, spec.commute, nowMin)
 
             val origin = resolveOrigin(context, stations, leg.origin)
                 ?: throw IllegalStateException("Stasiun \"${leg.origin}\" tidak ketemu")
@@ -223,7 +228,7 @@ class KrlWidgetProvider : AppWidgetProvider() {
         val fg = res.getColor(R.color.fg, null)
         val accent = res.getColor(R.color.accent, null)
 
-        for (d in 0 until Core.MAX_DIRECTIONS) {
+        for (d in 0 until Core.MAX_STATIONS) {
             val block = id("d$d")
             val dir = model.directions.getOrNull(d)
             if (dir == null) {
@@ -273,6 +278,70 @@ class KrlWidgetProvider : AppWidgetProvider() {
             bits.add("Rp" + String.format(Locale.US, "%,d", it.total).replace(',', '.'))
         }
         views.setTextViewText(R.id.footer, bits.joinToString(" · ").ifEmpty { "Commuter Line" })
+    }
+
+    /**
+     * Several stations, one line each: station on the left, the next train and
+     * its countdown on the right. Reuses the direction blocks, one per station.
+     */
+    private fun bindMulti(
+        context: Context, views: RemoteViews, api: Api,
+        stations: List<Core.Station>, specs: List<Core.Spec>, nowMin: Int, day: String
+    ) {
+        val rows = ArrayList<Core.StationRow?>()
+        var missing = 0
+        for (spec in specs.take(Core.MAX_STATIONS)) {
+            val leg = Core.resolveCommute(spec.origin, spec.toward, spec.commute, nowMin)
+            val origin = resolveOrigin(context, stations, leg.origin)
+            if (origin == null) { missing++; continue }
+            val dirs = api.day(origin.code, day)
+            var toward: Core.Toward? = null
+            val t = leg.toward
+            if (!t.isNullOrBlank()) {
+                val dest = Core.findStation(stations, t)
+                if (dest != null) {
+                    val route = api.route(origin.code, dest.code)
+                    val hop = route?.optJSONArray("legs")?.optJSONObject(0)
+                        ?.optJSONArray("stops")?.optJSONObject(1)?.optString("name")
+                    toward = Core.Toward(hop ?: dest.name, dest.name)
+                }
+            }
+            rows.add(Core.buildStationRow(origin.name, dirs, nowMin, toward))
+        }
+
+        val model = Core.buildMultiModel(rows, nowMin)
+        views.setTextViewText(R.id.station, "${model.rows.size} stasiun")
+        views.setTextViewText(R.id.clock, model.clock)
+        showNote(views, if (missing > 0) "$missing stasiun tidak dikenali" else null)
+
+        val res = context.resources
+        val pkg = context.packageName
+        fun id(name: String) = res.getIdentifier(name, "id", pkg)
+        val dim = res.getColor(R.color.dim, null)
+
+        for (i in 0 until Core.MAX_STATIONS) {
+            val block = id("d$i")
+            val row = model.rows.getOrNull(i)
+            if (row == null) { views.setViewVisibility(block, View.GONE); continue }
+            views.setViewVisibility(block, View.VISIBLE)
+            // Every per-station line is a heading line; the detail rows below
+            // each block stay hidden in this mode.
+            for (r in 0 until 3) views.setViewVisibility(id("d${i}_r$r"), View.GONE)
+            views.setViewVisibility(id("d${i}_note"), View.GONE)
+
+            views.setTextViewText(id("d${i}_head"), row.station)
+            views.setInt(
+                id("d${i}_bar"), "setBackgroundColor",
+                runCatching { Color.parseColor(row.lineColor) }.getOrDefault(dim)
+            )
+            views.setTextViewText(
+                id("d${i}_plat"),
+                if (row.empty) "selesai"
+                else "${row.boundFor}  ${Core.countdown(row.inMin ?: 0)}"
+            )
+        }
+
+        views.setTextViewText(R.id.footer, "Commuter Line")
     }
 
     private fun showNote(views: RemoteViews, note: String?) {

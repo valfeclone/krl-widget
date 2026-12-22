@@ -62,7 +62,9 @@ a separate project. See *Ideas not built yet* below.
   route between your station and your destination, taking the *next stop* on
   that route, and finding the direction whose onward-station list contains it.
   Verified live: from Tanah Abang, `>BOO` picks the Manggarai platform and
-  `>TPK` picks the Duri platform.
+  `>TPK` picks the Duri platform. Where two directions serve the same place —
+  Kampung Bandan labels two of them "Jakarta Kota" — the one with a train
+  actually due wins, so a once-a-day working cannot hide the service that runs.
 - **Commute mode.** One setting covers the whole day: home→work before 15:00,
   work→home after.
 - **Nearest station** from GPS, with the last known station remembered for when
@@ -75,6 +77,11 @@ a separate project. See *Ideas not built yet* below.
   no network, no battery. In a tunnel it keeps counting down correctly.
 - **Jakarta time, always.** WIB is a fixed UTC+7, computed independently of the
   phone's timezone.
+- **Readable pink.** Text is checked against the darker end of the background
+  gradient rather than eyeballed: 10.2:1, 4.6:1 and 5.0:1, all clearing WCAG AA
+  for small text. The official line colours are darkened just enough to clear
+  3:1 while keeping their hue, since the pale blue and green otherwise vanish
+  on a light background.
 
 ### Configuration
 
@@ -87,8 +94,17 @@ Same syntax on both platforms (Android also has a picker UI):
 | `THB<>BOO` | commute mode, auto-flips at 15:00 |
 | `auto` | nearest station by GPS |
 | `auto<>BOO` | nearest station, commute mode |
+| `SUD,KPB,THB` | **watch several stations at once**, one line each |
+| `SUD>BOO,KPB>BOO` | several stations, each showing only trains toward Bogor |
 
 Station codes or names both work (`THB`, `Tanah Abang`, `Manggar`…).
+
+With one station you get the detailed view: every direction, platform numbers,
+crowding, last train. Name two or more (up to five) and it switches to a list,
+one line per station with its next train — which is what you want when you are
+deciding which station to walk to after work. On Android the configuration
+screen builds the same string: tick several stations, and optionally set one
+destination that applies to all of them.
 
 ---
 
@@ -256,9 +272,9 @@ tools/make-debug-keystore.sh  run once so APK updates install over the top
 ./tools/test.sh
 ```
 
-127 assertions run on a stock Mac with no toolchain installed, using
+177 assertions run on a stock Mac with no toolchain installed, using
 JavaScriptCore (the same engine Scriptable uses) against real captured API
-responses: 88 on the core logic, 27 driving the whole widget with the iOS APIs
+responses: 122 on the core logic, 43 driving the whole widget with the iOS APIs
 stubbed, and 12 on the self-updating loader. The Kotlin suite mirrors the core
 and runs in CI, or locally with `./gradlew test`.
 

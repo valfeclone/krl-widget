@@ -13,6 +13,14 @@
         android:inputType="textCapWords"
         android:importantForAutofill="no" />
 
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingTop="6dp"
+        android:paddingBottom="4dp"
+        android:textSize="12sp"
+        android:text="@string/multi_hint" />
+
     <ListView
         android:id="@+id/list"
         android:layout_width="match_parent"

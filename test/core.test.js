@@ -75,6 +75,23 @@ eq("the reverse direction matches the Duri side", m2.key, "DU:");
 ok("unknown station matches nothing", matchDirection(groups, "Yogyakarta", null) === null);
 ok("matching ignores case and punctuation", matchDirection(groups, "bni-city", null).key === "SUDB:MRI");
 
+print("\n-- choosing between directions that share a destination --");
+var kpb = allGroups(J("fixtures/grouped-KPB.json").data);
+var jakkDirs = matchDirections(kpb, "Jakarta Kota", "Jakarta Kota");
+ok("Kampung Bandan really does have more than one Jakarta Kota direction", jakkDirs.length > 1);
+var noon = 12 * 60;
+var picked = pickDirection(kpb, { nextStop: "Jakarta Kota", finalName: "Jakarta Kota" }, noon, 120);
+ok("a direction is chosen", !!picked);
+ok("the chosen one actually has a train due",
+   nextFrom(picked.deps, noon, 1, 120).length === 1);
+ok("a once-a-day working does not win over a running service",
+   jakkDirs.some(function (g) { return nextFrom(g.deps, noon, 1, 120).length === 0; })
+   ? nextFrom(picked.deps, noon, 1, 120).length === 1 : true);
+ok("falls back to the first match when none are running",
+   !!pickDirection(kpb, { nextStop: "Jakarta Kota", finalName: "Jakarta Kota" }, 1439, 120));
+ok("no match gives null", pickDirection(kpb, { nextStop: "Surabaya", finalName: "Surabaya" }, noon, 120) === null);
+ok("no toward gives null", pickDirection(kpb, null, noon, 120) === null);
+
 print("\n-- next departures --");
 const atNoon = nextFrom(mri.deps, 12 * 60, 3);
 eq("three upcoming returned", atNoon.length, 3);
@@ -174,6 +191,65 @@ ok("after the last train the list is empty, not broken",
    lateNight.directions.every(function (d) { return d.departures.length === 0; }));
 ok("last-train info still shown when nothing is upcoming",
    lateNight.directions.every(function (d) { return d.last !== null; }));
+
+print("\n-- multi-station config --");
+eq("single station", parseConfig("THB").length, 1);
+eq("three stations", parseConfig("SUD,KPB,THB").length, 3);
+eq("whitespace tolerated", parseConfig(" SUD , KPB ")[1].origin, "KPB");
+eq("empty config", parseConfig("").length, 0);
+eq("trailing comma ignored", parseConfig("SUD,KPB,").length, 2);
+eq("per-station directions", parseConfig("SUD>BOO,KPB>JAKK")[0].toward, "BOO");
+eq("second direction", parseConfig("SUD>BOO,KPB>JAKK")[1].toward, "JAKK");
+eq("commute still parses alone", parseConfig("THB<>BOO")[0].commute, true);
+
+print("\n-- one row per station --");
+var sudGroups = allGroups(J("fixtures/grouped-SUD.json").data);
+var kpbGroups = allGroups(J("fixtures/grouped-KPB.json").data);
+
+var rowAny = buildStationRow({ stationName: "Sudirman", groups: sudGroups, nowMin: 12 * 60, toward: null });
+ok("picks a train with no direction given", rowAny.empty === false);
+ok("reports where it is going", !!rowAny.boundFor);
+ok("countdown is non-negative", rowAny.inMin >= 0);
+ok("not flagged as direction-matched", rowAny.matched === false);
+ok("it is genuinely the soonest of all directions", (function () {
+  var soonest = null;
+  sudGroups.forEach(function (g) {
+    var n = nextFrom(g.deps, 12 * 60, 1, 120);
+    if (n.length && (soonest === null || n[0].min < soonest)) soonest = n[0].min;
+  });
+  return rowAny.time === hhmm(soonest);
+})());
+
+var rowDir = buildStationRow({
+  stationName: "Sudirman", groups: sudGroups, nowMin: 12 * 60,
+  toward: { nextStop: "Manggarai", finalName: "Bogor" },
+});
+ok("direction honoured when given", rowDir.matched === true);
+ok("heading names the onward stations", rowDir.heading.indexOf("Manggarai") >= 0);
+ok("the other direction was not chosen", rowDir.heading.indexOf("BNI City") < 0);
+
+var rowLate = buildStationRow({ stationName: "Sudirman", groups: sudGroups, nowMin: 23 * 60 + 59, toward: null });
+ok("after the last train the row is empty, not broken", rowLate.empty === true);
+ok("empty row still names the station", rowLate.station === "Sudirman");
+ok("empty row has no countdown", rowLate.inMin === null);
+
+print("\n-- multi model --");
+var multi = buildMultiModel([
+  buildStationRow({ stationName: "Sudirman", groups: sudGroups, nowMin: 12 * 60, toward: null }),
+  buildStationRow({ stationName: "Kampung Bandan", groups: kpbGroups, nowMin: 12 * 60, toward: null }),
+  null,
+], 12 * 60);
+eq("nulls dropped", multi.rows.length, 2);
+eq("flagged as multi", multi.multi, true);
+eq("clock set", multi.clock, "12:00");
+eq("configured order kept", multi.rows[0].station, "Sudirman");
+eq("second station follows", multi.rows[1].station, "Kampung Bandan");
+ok("each row carries a line colour", multi.rows.every(function (r) { return /^#[0-9A-Fa-f]{6}$/.test(r.lineColor); }));
+
+print("\n-- line colours readable on pink --");
+ok("no line keeps the washed-out pale blue", LINE_COLORS.C !== "#25B8EB");
+ok("every line colour is a hex triplet",
+   Object.keys(LINE_COLORS).every(function (k) { return /^#[0-9A-F]{6}$/i.test(LINE_COLORS[k]); }));
 
 print("\n==================================");
 print("  " + pass + " passed, " + fail + " failed");

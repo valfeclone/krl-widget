@@ -47,11 +47,11 @@ if (cachedAgeSec() < MAX_AGE_SEC) {
 
 if (!code) {
   const w = new ListWidget();
-  w.backgroundColor = new Color("#101826");
+  w.backgroundColor = new Color("#ffcfe0");
   w.setPadding(14, 14, 14, 14);
   const t = w.addText("KRL: tidak bisa mengambil skrip.\nCek koneksi, lalu buka Scriptable sekali.");
   t.font = Font.systemFont(11);
-  t.textColor = new Color("#8d9bb5");
+  t.textColor = new Color("#3d2430");
   t.lineLimit = 4;
   if (config.runsInWidget) Script.setWidget(w); else w.presentMedium();
   Script.complete();

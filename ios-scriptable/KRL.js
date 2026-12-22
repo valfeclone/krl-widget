@@ -21,9 +21,12 @@ const EVENING_FLIP_HOUR = 15;      // commute mode flips home<->work at 15:00 WI
 const HORIZON_MIN = 120;           // how far ahead we look
 const MAX_DIRECTIONS = 3;          // a phone widget cannot usefully show more
 
+// The official line colours, darkened just enough to clear 3:1 against the
+// pink background. Hue and saturation are unchanged, so each line still reads
+// as itself; the pale blue and green would otherwise vanish.
 const LINE_COLORS = {
-  C: "#25B8EB", B: "#EE3D43", R: "#96C83E",
-  T: "#C15F28", TP: "#ED4F98", A: "#262262",
+  C: "#1086AE", B: "#ED2F36", R: "#648726",
+  T: "#C15F28", TP: "#E92781", A: "#262262",
 };
 const LINE_NAMES = {
   C: "Cikarang", B: "Bogor", R: "Rangkasbitung",
@@ -79,21 +82,45 @@ function lastOf(deps) {
 // `label` holds the next few stations down that direction, so a name match
 // there is an unambiguous answer -- this is what distinguishes "toward A"
 // from "coming from A" on a line that serves both.
-function matchDirection(groups, nextStopName, finalName) {
-  if (!nextStopName) return null;
+function matchDirections(groups, nextStopName, finalName) {
   const want = norm(nextStopName);
   const wantFinal = finalName ? norm(finalName) : null;
-  for (const g of groups) {
-    if ((g.label || []).some((l) => norm(l) === want)) return g;
+  const hit = [];
+  const add = (g) => { if (hit.indexOf(g) < 0) hit.push(g); };
+  if (want) {
+    for (const g of groups) {
+      if ((g.label || []).some((l) => norm(l) === want)) add(g);
+    }
   }
   // Fall back to the eventual destination appearing as a boundFor or label.
   if (wantFinal) {
     for (const g of groups) {
-      if ((g.label || []).some((l) => norm(l) === wantFinal)) return g;
-      if ((g.destinations || []).some((d) => norm(d.boundFor) === wantFinal)) return g;
+      if ((g.label || []).some((l) => norm(l) === wantFinal)) add(g);
+      if ((g.destinations || []).some((d) => norm(d.boundFor) === wantFinal)) add(g);
     }
   }
-  return null;
+  return hit;
+}
+
+function matchDirection(groups, nextStopName, finalName) {
+  const hit = matchDirections(groups, nextStopName, finalName);
+  return hit.length ? hit[0] : null;
+}
+
+// More than one direction can legitimately serve the same destination -- at
+// Kampung Bandan two of them are labelled "Jakarta Kota", and one is a single
+// working a day. Prefer whichever actually has a train due, so a nominal
+// service cannot hide the one that runs.
+function pickDirection(groups, toward, nowMin, horizon) {
+  if (!toward) return null;
+  const matches = matchDirections(groups, toward.nextStop, toward.finalName);
+  if (!matches.length) return null;
+  let best = null;
+  for (const g of matches) {
+    const n = nextFrom(g.deps, nowMin, 1, horizon);
+    if (n.length && (!best || n[0].min < best.min)) best = { g: g, min: n[0].min };
+  }
+  return best ? best.g : matches[0];
 }
 
 function norm(s) { return String(s || "").toLowerCase().replace(/[^a-z0-9]/g, ""); }
@@ -168,6 +195,67 @@ function parseParam(raw) {
   return { origin: s, toward: null, commute: false };
 }
 
+// A config can name several stations, comma separated: "SUD,KPB,THB", or with
+// a direction each: "SUD>BOO,KPB>BOO". Watching a handful of stations at once
+// is what you want when you are deciding which one to walk to after work.
+function parseConfig(raw) {
+  return String(raw || "")
+    .split(",")
+    .map(function (s) { return s.trim(); })
+    .filter(function (s) { return s.length > 0; })
+    .map(parseParam);
+}
+
+// One line per station: the next train, and where it is going.
+function buildStationRow(input) {
+  const { stationName, groups, nowMin, toward } = input;
+  const horizon = input.horizon == null ? HORIZON_MIN : input.horizon;
+
+  const dir = pickDirection(groups, toward, nowMin, horizon);
+
+  let best = null;
+  if (dir) {
+    const n = nextFrom(dir.deps, nowMin, 1, horizon);
+    if (n.length) best = { dir: dir, dep: n[0] };
+  } else {
+    // No direction asked for, so the soonest train in any direction wins.
+    for (const g of groups) {
+      const n = nextFrom(g.deps, nowMin, 1, horizon);
+      if (n.length && (!best || n[0].min < best.dep.min)) best = { dir: g, dep: n[0] };
+    }
+  }
+
+  if (!best) {
+    return {
+      station: stationName, boundFor: null, time: null, inMin: null,
+      lineCode: null, lineColor: "#888888", platform: null,
+      heading: null, matched: !!dir, empty: true,
+    };
+  }
+  return {
+    station: stationName,
+    boundFor: best.dep.boundFor,
+    time: hhmm(best.dep.min),
+    inMin: best.dep.min - nowMin,
+    lineCode: best.dir.lineCode,
+    lineColor: LINE_COLORS[best.dir.lineCode] || "#888888",
+    platform: best.dir.platform,
+    heading: (best.dir.label || []).slice(0, 2).join(" \u00b7 "),
+    matched: !!dir,
+    empty: false,
+  };
+}
+
+// Configured order is kept on purpose: the list reads the way it was typed,
+// which matters more than sorting when you are scanning for a familiar name.
+function buildMultiModel(rows, nowMin) {
+  return {
+    multi: true,
+    clock: hhmm(nowMin),
+    rows: (rows || []).filter(function (r) { return !!r; }),
+  };
+}
+
 // Commute mode: before the flip hour you are leaving A for B, after it you are
 // leaving B for A. One short config string covers both halves of her day.
 function resolveCommute(cfg, nowMin) {
@@ -191,13 +279,13 @@ function headwayWord(headways, lineCode) {
 // Build everything the renderer needs. Pure: same inputs -> same output.
 function buildModel(input) {
   const { stationName, groups, nowMin, toward, density, headways, fare } = input;
+  const horizon = input.horizon == null ? HORIZON_MIN : input.horizon;
   let shown = groups;
   let matched = null;
   if (toward) {
-    matched = matchDirection(groups, toward.nextStop, toward.finalName);
+    matched = pickDirection(groups, toward, nowMin, horizon);
     if (matched) shown = [matched];
   }
-  const horizon = input.horizon == null ? HORIZON_MIN : input.horizon;
   const dirs = shown.map((g) => {
     const upcoming = nextFrom(g.deps, nowMin, 3, horizon);
     const last = lastOf(g.deps);
@@ -320,8 +408,10 @@ async function resolveOrigin(token, stations) {
 // ---------------------------------------------------------------------------
 // Drawing
 // ---------------------------------------------------------------------------
-const BG_TOP = new Color("#101826"), BG_BOT = new Color("#1b2435");
-const FG = new Color("#ffffff"), DIM = new Color("#8d9bb5"), ACCENT = new Color("#5ad1a0");
+// Soft pink. Text colours are checked against the darker end of the gradient:
+// FG 10.2:1, DIM 4.6:1, ACCENT 5.0:1 -- all clear WCAG AA for small text.
+const BG_TOP = new Color("#ffe8f0"), BG_BOT = new Color("#ffcfe0");
+const FG = new Color("#3d2430"), DIM = new Color("#7d5465"), ACCENT = new Color("#b0124e");
 
 function bg() {
   const g = new LinearGradient();
@@ -418,6 +508,62 @@ function render(model, size, note) {
   return w;
 }
 
+// Several stations at once: one line each, so you can see at a glance which
+// one is worth walking to.
+function renderMulti(model, size, note) {
+  const w = new ListWidget();
+  w.backgroundGradient = bg();
+  w.setPadding(12, 13, 12, 13);
+
+  const compact = size === "small";
+  const maxRows = compact ? 3 : size === "large" ? 6 : 4;
+  const showTime = size === "large";
+
+  const top = w.addStack();
+  top.centerAlignContent();
+  txt(top, model.rows.length + " stasiun", compact ? 12 : 14, FG, true);
+  top.addSpacer();
+  txt(top, model.clock, compact ? 11 : 12, DIM);
+  w.addSpacer(compact ? 5 : 7);
+
+  if (!model.rows.length) {
+    txt(w, "Tidak ada stasiun yang dikenali.", 11, DIM);
+  }
+
+  model.rows.slice(0, maxRows).forEach((r, i) => {
+    if (i) w.addSpacer(compact ? 4 : 5);
+    const row = w.addStack();
+    row.centerAlignContent();
+
+    const bar = row.addStack();
+    bar.size = new Size(3, compact ? 11 : 13);
+    bar.backgroundColor = new Color(r.lineColor);
+    bar.cornerRadius = 1.5;
+    row.addSpacer(6);
+
+    txt(row, r.station, compact ? 11 : 12, FG, true);
+    row.addSpacer();
+
+    if (r.empty) {
+      txt(row, "selesai", compact ? 10 : 11, DIM);
+      return;
+    }
+    if (!compact) {
+      txt(row, r.boundFor, 11, DIM);
+      row.addSpacer(8);
+    }
+    if (showTime) { txt(row, r.time, 11, DIM); row.addSpacer(8); }
+    const t = txt(row, countdown(r.inMin), compact ? 11 : 12,
+                  r.inMin <= 3 ? ACCENT : FG, true);
+    t.rightAlignText();
+  });
+
+  w.addSpacer();
+  txt(w, note || "Commuter Line", 9, DIM);
+  w.refreshAfterDate = new Date(Date.now() + 60 * 1000);
+  return w;
+}
+
 function errorWidget(message) {
   const w = new ListWidget();
   w.backgroundGradient = bg();
@@ -431,6 +577,26 @@ function errorWidget(message) {
   return w;
 }
 
+// Finding which way is "toward X" needs the real route: its first hop is what
+// the direction labels can be matched against.
+async function resolveToward(stations, towardTok, originCode) {
+  if (!towardTok) return { toward: null, fare: null, destMissing: false };
+  const dest = findStation(stations, towardTok);
+  if (!dest) return { toward: null, fare: null, destMissing: true };
+  try {
+    const r = await api.route(originCode, dest.code);
+    const leg = r.legs && r.legs[0];
+    const hop = leg && leg.stops && leg.stops[1] ? leg.stops[1].name : dest.name;
+    return {
+      toward: { nextStop: hop, finalName: dest.name },
+      fare: { total: r.totalFare, transfers: r.transferCount },
+      destMissing: false,
+    };
+  } catch (e) {
+    return { toward: { nextStop: dest.name, finalName: dest.name }, fare: null, destMissing: false };
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------------------
@@ -439,10 +605,31 @@ async function main() {
   const size = config.widgetFamily || "medium";
   let w;
   try {
-    const cfg = parseParam(param);
+    const specs = parseConfig(param);
     const nowMin = nowMinutes();
     const day = dayType();
     const stations = await api.stations();
+
+    if (specs.length > 1) {
+      const rows = [];
+      for (const spec of specs) {
+        const leg = resolveCommute(spec, nowMin);
+        const origin = await resolveOrigin(leg.origin, stations);
+        if (!origin) { rows.push(null); continue; }
+        const grouped = await api.day(origin.code, day);
+        const { toward } = await resolveToward(stations, leg.toward, origin.code);
+        rows.push(buildStationRow({
+          stationName: origin.name, groups: allGroups(grouped), nowMin, toward,
+        }));
+      }
+      const missing = rows.filter((r) => !r).length;
+      w = renderMulti(buildMultiModel(rows, nowMin), size,
+                      missing ? missing + " stasiun tidak dikenali" : null);
+      finish(w, size);
+      return;
+    }
+
+    const cfg = specs[0] || parseParam("THB");
 
     const { origin: originTok, toward: towardTok } = resolveCommute(cfg, nowMin);
     const origin = await resolveOrigin(originTok, stations);
@@ -455,24 +642,7 @@ async function main() {
       api.headway(origin.code).catch(() => null),
     ]);
 
-    let toward = null, fare = null, destMissing = false;
-    if (towardTok) {
-      const dest = findStation(stations, towardTok);
-      if (!dest) destMissing = true;
-      if (dest) {
-        try {
-          const r = await api.route(origin.code, dest.code);
-          const leg = r.legs && r.legs[0];
-          toward = {
-            nextStop: leg && leg.stops && leg.stops[1] ? leg.stops[1].name : dest.name,
-            finalName: dest.name,
-          };
-          fare = { total: r.totalFare, transfers: r.transferCount };
-        } catch (e) {
-          toward = { nextStop: dest.name, finalName: dest.name };
-        }
-      }
-    }
+    const { toward, fare, destMissing } = await resolveToward(stations, towardTok, origin.code);
 
     const model = buildModel({
       stationName: origin.name,
@@ -495,6 +665,10 @@ async function main() {
     w = errorWidget(String(e && e.message ? e.message : e));
   }
 
+  finish(w, size);
+}
+
+function finish(w, size) {
   if (config.runsInWidget) Script.setWidget(w);
   else if (size === "small") w.presentSmall();
   else if (size === "large") w.presentLarge();

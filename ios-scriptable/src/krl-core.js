@@ -21,9 +21,12 @@ const EVENING_FLIP_HOUR = 15;      // commute mode flips home<->work at 15:00 WI
 const HORIZON_MIN = 120;           // how far ahead we look
 const MAX_DIRECTIONS = 3;          // a phone widget cannot usefully show more
 
+// The official line colours, darkened just enough to clear 3:1 against the
+// pink background. Hue and saturation are unchanged, so each line still reads
+// as itself; the pale blue and green would otherwise vanish.
 const LINE_COLORS = {
-  C: "#25B8EB", B: "#EE3D43", R: "#96C83E",
-  T: "#C15F28", TP: "#ED4F98", A: "#262262",
+  C: "#1086AE", B: "#ED2F36", R: "#648726",
+  T: "#C15F28", TP: "#E92781", A: "#262262",
 };
 const LINE_NAMES = {
   C: "Cikarang", B: "Bogor", R: "Rangkasbitung",
@@ -79,21 +82,45 @@ function lastOf(deps) {
 // `label` holds the next few stations down that direction, so a name match
 // there is an unambiguous answer -- this is what distinguishes "toward A"
 // from "coming from A" on a line that serves both.
-function matchDirection(groups, nextStopName, finalName) {
-  if (!nextStopName) return null;
+function matchDirections(groups, nextStopName, finalName) {
   const want = norm(nextStopName);
   const wantFinal = finalName ? norm(finalName) : null;
-  for (const g of groups) {
-    if ((g.label || []).some((l) => norm(l) === want)) return g;
+  const hit = [];
+  const add = (g) => { if (hit.indexOf(g) < 0) hit.push(g); };
+  if (want) {
+    for (const g of groups) {
+      if ((g.label || []).some((l) => norm(l) === want)) add(g);
+    }
   }
   // Fall back to the eventual destination appearing as a boundFor or label.
   if (wantFinal) {
     for (const g of groups) {
-      if ((g.label || []).some((l) => norm(l) === wantFinal)) return g;
-      if ((g.destinations || []).some((d) => norm(d.boundFor) === wantFinal)) return g;
+      if ((g.label || []).some((l) => norm(l) === wantFinal)) add(g);
+      if ((g.destinations || []).some((d) => norm(d.boundFor) === wantFinal)) add(g);
     }
   }
-  return null;
+  return hit;
+}
+
+function matchDirection(groups, nextStopName, finalName) {
+  const hit = matchDirections(groups, nextStopName, finalName);
+  return hit.length ? hit[0] : null;
+}
+
+// More than one direction can legitimately serve the same destination -- at
+// Kampung Bandan two of them are labelled "Jakarta Kota", and one is a single
+// working a day. Prefer whichever actually has a train due, so a nominal
+// service cannot hide the one that runs.
+function pickDirection(groups, toward, nowMin, horizon) {
+  if (!toward) return null;
+  const matches = matchDirections(groups, toward.nextStop, toward.finalName);
+  if (!matches.length) return null;
+  let best = null;
+  for (const g of matches) {
+    const n = nextFrom(g.deps, nowMin, 1, horizon);
+    if (n.length && (!best || n[0].min < best.min)) best = { g: g, min: n[0].min };
+  }
+  return best ? best.g : matches[0];
 }
 
 function norm(s) { return String(s || "").toLowerCase().replace(/[^a-z0-9]/g, ""); }
@@ -168,6 +195,67 @@ function parseParam(raw) {
   return { origin: s, toward: null, commute: false };
 }
 
+// A config can name several stations, comma separated: "SUD,KPB,THB", or with
+// a direction each: "SUD>BOO,KPB>BOO". Watching a handful of stations at once
+// is what you want when you are deciding which one to walk to after work.
+function parseConfig(raw) {
+  return String(raw || "")
+    .split(",")
+    .map(function (s) { return s.trim(); })
+    .filter(function (s) { return s.length > 0; })
+    .map(parseParam);
+}
+
+// One line per station: the next train, and where it is going.
+function buildStationRow(input) {
+  const { stationName, groups, nowMin, toward } = input;
+  const horizon = input.horizon == null ? HORIZON_MIN : input.horizon;
+
+  const dir = pickDirection(groups, toward, nowMin, horizon);
+
+  let best = null;
+  if (dir) {
+    const n = nextFrom(dir.deps, nowMin, 1, horizon);
+    if (n.length) best = { dir: dir, dep: n[0] };
+  } else {
+    // No direction asked for, so the soonest train in any direction wins.
+    for (const g of groups) {
+      const n = nextFrom(g.deps, nowMin, 1, horizon);
+      if (n.length && (!best || n[0].min < best.dep.min)) best = { dir: g, dep: n[0] };
+    }
+  }
+
+  if (!best) {
+    return {
+      station: stationName, boundFor: null, time: null, inMin: null,
+      lineCode: null, lineColor: "#888888", platform: null,
+      heading: null, matched: !!dir, empty: true,
+    };
+  }
+  return {
+    station: stationName,
+    boundFor: best.dep.boundFor,
+    time: hhmm(best.dep.min),
+    inMin: best.dep.min - nowMin,
+    lineCode: best.dir.lineCode,
+    lineColor: LINE_COLORS[best.dir.lineCode] || "#888888",
+    platform: best.dir.platform,
+    heading: (best.dir.label || []).slice(0, 2).join(" \u00b7 "),
+    matched: !!dir,
+    empty: false,
+  };
+}
+
+// Configured order is kept on purpose: the list reads the way it was typed,
+// which matters more than sorting when you are scanning for a familiar name.
+function buildMultiModel(rows, nowMin) {
+  return {
+    multi: true,
+    clock: hhmm(nowMin),
+    rows: (rows || []).filter(function (r) { return !!r; }),
+  };
+}
+
 // Commute mode: before the flip hour you are leaving A for B, after it you are
 // leaving B for A. One short config string covers both halves of her day.
 function resolveCommute(cfg, nowMin) {
@@ -191,13 +279,13 @@ function headwayWord(headways, lineCode) {
 // Build everything the renderer needs. Pure: same inputs -> same output.
 function buildModel(input) {
   const { stationName, groups, nowMin, toward, density, headways, fare } = input;
+  const horizon = input.horizon == null ? HORIZON_MIN : input.horizon;
   let shown = groups;
   let matched = null;
   if (toward) {
-    matched = matchDirection(groups, toward.nextStop, toward.finalName);
+    matched = pickDirection(groups, toward, nowMin, horizon);
     if (matched) shown = [matched];
   }
-  const horizon = input.horizon == null ? HORIZON_MIN : input.horizon;
   const dirs = shown.map((g) => {
     const upcoming = nextFrom(g.deps, nowMin, 3, horizon);
     const last = lastOf(g.deps);

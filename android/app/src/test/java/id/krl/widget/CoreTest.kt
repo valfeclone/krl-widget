@@ -181,6 +181,81 @@ class CoreTest {
         assertTrue(m.directions.none { it.heading == "Angke" })
     }
 
+    // ---- several stations ----
+    private val sud get() = Core.parseDirections(load("grouped-SUD.json") as JSONArray)
+    private val kpb get() = Core.parseDirections(load("grouped-KPB.json") as JSONArray)
+
+    @Test fun parsesAMultiStationConfig() {
+        assertEquals(1, Core.parseConfig("THB").size)
+        assertEquals(3, Core.parseConfig("SUD,KPB,THB").size)
+        assertEquals("KPB", Core.parseConfig(" SUD , KPB ")[1].origin)
+        assertEquals(0, Core.parseConfig("").size)
+        assertEquals(2, Core.parseConfig("SUD,KPB,").size)
+        assertEquals("BOO", Core.parseConfig("SUD>BOO,KPB>JAKK")[0].toward)
+        assertEquals("JAKK", Core.parseConfig("SUD>BOO,KPB>JAKK")[1].toward)
+        assertTrue(Core.parseConfig("THB<>BOO")[0].commute)
+        assertEquals("BOO", Core.parseConfig("THB<>BOO")[0].toward)
+    }
+
+    @Test fun picksARunningDirectionOverANominalOne() {
+        // Kampung Bandan labels two different directions "Jakarta Kota"; one of
+        // them is a single working a day.
+        val matches = Core.matchDirections(kpb, "Jakarta Kota", "Jakarta Kota")
+        assertTrue(matches.size > 1)
+        val picked = Core.pickDirection(kpb, Core.Toward("Jakarta Kota", "Jakarta Kota"), 12 * 60)
+        assertNotNull(picked)
+        assertEquals(1, Core.nextFrom(picked!!.deps, 12 * 60, 1).size)
+        assertNotNull(Core.pickDirection(kpb, Core.Toward("Jakarta Kota", "Jakarta Kota"), 1439))
+        assertNull(Core.pickDirection(kpb, Core.Toward("Surabaya", "Surabaya"), 12 * 60))
+        assertNull(Core.pickDirection(kpb, null, 12 * 60))
+    }
+
+    @Test fun buildsOneRowPerStation() {
+        val any = Core.buildStationRow("Sudirman", sud, 12 * 60, null)
+        assertTrue(!any.empty)
+        assertNotNull(any.boundFor)
+        assertTrue(any.inMin!! >= 0)
+        assertTrue(!any.matched)
+        // genuinely the soonest across every direction
+        val soonest = sud.mapNotNull { Core.nextFrom(it.deps, 12 * 60, 1).firstOrNull()?.minute }.min()
+        assertEquals(Core.hhmm(soonest), any.time)
+
+        val directed = Core.buildStationRow(
+            "Sudirman", sud, 12 * 60, Core.Toward("Manggarai", "Bogor")
+        )
+        assertTrue(directed.matched)
+        assertTrue(directed.heading!!.contains("Manggarai"))
+        assertTrue(!directed.heading!!.contains("BNI City"))
+    }
+
+    @Test fun anEmptyStationRowIsStillUsable() {
+        val late = Core.buildStationRow("Sudirman", sud, 23 * 60 + 59, null)
+        assertTrue(late.empty)
+        assertEquals("Sudirman", late.station)
+        assertNull(late.inMin)
+    }
+
+    @Test fun buildsTheMultiModel() {
+        val m = Core.buildMultiModel(
+            listOf(
+                Core.buildStationRow("Sudirman", sud, 12 * 60, null),
+                Core.buildStationRow("Kampung Bandan", kpb, 12 * 60, null),
+                null
+            ),
+            12 * 60
+        )
+        assertEquals(2, m.rows.size)
+        assertEquals("12:00", m.clock)
+        assertEquals("Sudirman", m.rows[0].station)
+        assertEquals("Kampung Bandan", m.rows[1].station)
+        assertTrue(m.rows.all { Regex("^#[0-9A-Fa-f]{6}$").matches(it.lineColor) })
+    }
+
+    @Test fun lineColoursAreTunedForTheLightBackground() {
+        assertTrue(Core.LINE_COLORS["C"] != "#25B8EB")
+        assertTrue(Core.LINE_COLORS.values.all { Regex("^#[0-9A-Fa-f]{6}$").matches(it) })
+    }
+
     @Test fun survivesTheEndOfService() {
         val dirs = Core.parseDirections(grouped)
         val m = Core.buildModel("Tanah Abang", dirs, 23 * 60 + 58, null, density, headways, null)

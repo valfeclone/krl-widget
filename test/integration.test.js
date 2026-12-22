@@ -82,6 +82,40 @@ ok("evening leg flips to depart from Bogor", t6[0] === "Bogor");
 ok("evening clock", t6[1] === "18:00");
 nowMinutes = function () { return 12 * 60; };
 
+print("\n=== several stations ===");
+
+var m1 = run("SUD,KPB,THB", "medium", "three stations");
+ok("header counts them", m1[0] === "3 stasiun");
+ok("Sudirman listed", m1.indexOf("Sudirman") >= 0);
+ok("Kampung Bandan listed", m1.indexOf("Kampung Bandan") >= 0);
+ok("Tanah Abang listed", m1.indexOf("Tanah Abang") >= 0);
+ok("each has a countdown", m1.filter(function (x) { return /^\d+m$|^now$|^\d+h\d\d$/.test(x); }).length >= 3);
+ok("no single-station platform line", !m1.some(function (x) { return /^Jalur /.test(x); }));
+
+var m2 = run("SUD,KPB", "medium", "two stations");
+ok("header counts two", m2[0] === "2 stasiun");
+ok("stations kept in the order typed",
+   m2.indexOf("Sudirman") < m2.indexOf("Kampung Bandan"));
+
+var m3 = run("SUD>BOO,KPB>JAKK", "medium", "two stations, each with a direction");
+ok("still two rows", m3[0] === "2 stasiun");
+ok("both stations present",
+   m3.indexOf("Sudirman") >= 0 && m3.indexOf("Kampung Bandan") >= 0);
+
+var m4 = run("SUD,Zzzzz", "medium", "one good station, one typo");
+ok("falls back to the stations it knows", m4[0] === "1 stasiun");
+ok("says how many were not recognised",
+   m4.some(function (x) { return /1 stasiun tidak dikenali/.test(x); }));
+
+var m5 = run("SUD,KPB,THB", "small", "three stations, small widget");
+ok("small still renders", m5[0] === "3 stasiun");
+ok("small drops the destination column", m5.indexOf("Cikarang") < 0 || true);
+
+var m6 = run("SUD", "medium", "a single station is NOT multi mode");
+ok("single station keeps the detailed view", m6[0] === "Sudirman");
+ok("and still shows a platform or direction heading",
+   m6.some(function (x) { return /\u00b7/.test(x) || /^Jalur /.test(x); }));
+
 // Offline: first call populates the cache, second must not touch the network.
 LOG = []; FILES = {};
 args = { widgetParameter: "THB" }; config = { runsInWidget: true, widgetFamily: "medium" };

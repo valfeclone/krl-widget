@@ -22,7 +22,7 @@ config_ids = set(re.findall(r'android:id="@\+id/([A-Za-z0-9_]+)"', config))
 
 print(f"\n=== runtime getIdentifier() lookups ===")
 wanted = []
-for d in range(3):
+for d in range(5):   # 3 directions in single mode, 5 stations in multi mode
     wanted += [f"d{d}", f"d{d}_head", f"d{d}_plat", f"d{d}_bar", f"d{d}_note"]
     for r in range(3):
         wanted += [f"d{d}_r{r}", f"d{d}_r{r}_dest", f"d{d}_r{r}_time", f"d{d}_r{r}_cd"]

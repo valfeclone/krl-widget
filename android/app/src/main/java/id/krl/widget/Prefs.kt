@@ -2,27 +2,25 @@ package id.krl.widget
 
 import android.content.Context
 
-/** Per-widget configuration. Each placed widget gets its own station. */
+/**
+ * Per-widget configuration. Each placed widget stores one config string in the
+ * same syntax the iOS widget takes, so the two stay explainable with one set
+ * of instructions: "SUD", "SUD>BOO", "SUD<>BOO", "SUD>BOO,KPB>BOO".
+ */
 object Prefs {
     private const val FILE = "krl_widget_prefs"
 
     private fun sp(c: Context) = c.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
-    fun save(c: Context, id: Int, origin: String, toward: String?, commute: Boolean) {
-        sp(c).edit()
-            .putString("origin_$id", origin)
-            .putString("toward_$id", toward ?: "")
-            .putBoolean("commute_$id", commute)
-            .apply()
-    }
+    fun saveConfig(c: Context, id: Int, config: String) =
+        sp(c).edit().putString("config_$id", config).apply()
 
-    fun origin(c: Context, id: Int): String = sp(c).getString("origin_$id", "") ?: ""
-    fun toward(c: Context, id: Int): String? =
-        sp(c).getString("toward_$id", "")?.takeIf { it.isNotBlank() }
-    fun commute(c: Context, id: Int): Boolean = sp(c).getBoolean("commute_$id", false)
+    fun config(c: Context, id: Int): String = sp(c).getString("config_$id", "") ?: ""
 
     fun clear(c: Context, id: Int) {
         sp(c).edit()
+            .remove("config_$id")
+            // keys written by older versions
             .remove("origin_$id").remove("toward_$id").remove("commute_$id")
             .apply()
     }
