@@ -1,5 +1,5 @@
 // ============================================================================
-// KRL Commuter Widget  —  Scriptable (iOS)
+// KRL Commuter Widget  --  Scriptable (iOS)
 //
 // Jabodetabek Commuter Line (KRL) only.
 // Data: Commute Data Platform  https://data.commute.shiorilabs.id  (ODbL-1.0)
@@ -43,7 +43,7 @@ function hhmm(m) {
 }
 
 // ---------------------------------------------------------------------------
-// Pure logic — no Scriptable APIs below this line until the render section,
+// Pure logic -- no Scriptable APIs below this line until the render section,
 // so the same functions are unit-tested under plain node.
 // ---------------------------------------------------------------------------
 
@@ -77,7 +77,7 @@ function lastOf(deps) {
 
 // Which direction group at this station heads toward `nextStopName`?
 // `label` holds the next few stations down that direction, so a name match
-// there is an unambiguous answer — this is what distinguishes "toward A"
+// there is an unambiguous answer -- this is what distinguishes "toward A"
 // from "coming from A" on a line that serves both.
 function matchDirection(groups, nextStopName, finalName) {
   if (!nextStopName) return null;
@@ -99,7 +99,7 @@ function matchDirection(groups, nextStopName, finalName) {
 function norm(s) { return String(s || "").toLowerCase().replace(/[^a-z0-9]/g, ""); }
 
 // Resolve a user-typed token to a station. An empty or near-empty token must
-// resolve to nothing rather than to whichever station happens to sort first —
+// resolve to nothing rather than to whichever station happens to sort first --
 // a blank widget parameter should fall back to the default, not to Ancol.
 function inScope(s) { return s.operator === OPERATOR && s.regionCode === REGION; }
 
@@ -202,7 +202,7 @@ function buildModel(input) {
     const upcoming = nextFrom(g.deps, nowMin, 3, horizon);
     const last = lastOf(g.deps);
     return {
-      heading: (g.label || []).slice(0, 3).join(" · ") || g.key,
+      heading: (g.label || []).slice(0, 3).join(" \u00b7 ") || g.key,
       lineCode: g.lineCode,
       lineColor: LINE_COLORS[g.lineCode] || "#888888",
       platform: g.platform,

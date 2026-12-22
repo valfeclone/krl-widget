@@ -67,7 +67,7 @@ async function resolveOrigin(token, stations) {
       const loc = await Location.current();
       const near = nearestStation(stations, loc.latitude, loc.longitude);
       if (near) return near.station;
-    } catch (e) { /* location off or denied — fall through */ }
+    } catch (e) { /* location off or denied -- fall through */ }
     const remembered = cacheRead("last-origin", 60 * 60 * 24 * 30);
     if (remembered) return remembered;
     return findStation(stations, "THB");
@@ -165,7 +165,7 @@ function render(model, size, note) {
   const hw = dirs.length && dirs[0].headway;
   if (hw) bits.push(hw);
   if (model.fare) bits.push("Rp" + model.fare.total.toLocaleString("id-ID"));
-  txt(foot, bits.join(" · ") || "Commuter Line", 9, DIM);
+  txt(foot, bits.join(" \u00b7 ") || "Commuter Line", 9, DIM);
   foot.addSpacer();
   if (!compact && dirs.length && dirs[0].last) {
     txt(foot, "akhir " + dirs[0].last.time, 9, DIM);
@@ -245,7 +245,7 @@ async function main() {
     if (destMissing) {
       note = "Stasiun \"" + towardTok + "\" tidak ada di Jabodetabek";
     } else if (towardTok && !model.matchedDirection) {
-      note = "Arah ke " + towardTok + " tidak dikenali — semua arah ditampilkan";
+      note = "Arah ke " + towardTok + " tidak dikenali \u2014 semua arah ditampilkan";
     }
 
     w = render(model, size, note);

@@ -1,5 +1,5 @@
 // ============================================================================
-// KRL widget — self-updating loader
+// KRL widget -- self-updating loader
 //
 // Paste this ONCE into Scriptable and name it "KRL". It fetches the real
 // widget from your repo and keeps a local copy, so every later fix reaches
@@ -57,6 +57,6 @@ if (!code) {
   Script.complete();
 } else {
   // Runs in global scope, so the widget sees Scriptable's own globals
-  // (args, config, Script, FileManager, …) exactly as if it were pasted here.
+  // (args, config, Script, FileManager, ...) exactly as if it were pasted here.
   await new Function("return (async () => {" + code + "\n})()")();
 }
