@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <EditText
+        android:id="@+id/search"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:hint="@string/search_hint"
+        android:inputType="textCapWords"
+        android:importantForAutofill="no" />
+
+    <ListView
+        android:id="@+id/list"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
+    <TextView
+        android:id="@+id/picked"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingTop="8dp"
+        android:textStyle="bold" />
+
+    <EditText
+        android:id="@+id/toward"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:hint="@string/toward_hint"
+        android:inputType="textCapWords"
+        android:importantForAutofill="no" />
+
+    <CheckBox
+        android:id="@+id/commute"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/commute_label" />
+
+    <CheckBox
+        android:id="@+id/nearest"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/use_nearest" />
+
+    <Button
+        android:id="@+id/save"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/save" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingTop="6dp"
+        android:textSize="10sp"
+        android:text="@string/attribution" />
+</LinearLayout>

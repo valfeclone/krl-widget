@@ -1,0 +1,10 @@
+# Android build output
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+*.iml
+
+# captured live responses used while developing; the suites use test/fixtures
+test/live/

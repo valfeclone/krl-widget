@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">KRL Widget</string>
+    <string name="widget_label">Jadwal KRL</string>
+    <string name="widget_description">Kereta berikutnya dari stasiunmu, per arah.</string>
+    <string name="config_title">Pilih stasiun</string>
+    <string name="search_hint">Cari stasiun…</string>
+    <string name="toward_hint">Tujuan (opsional, mis. Bogor)</string>
+    <string name="commute_label">Mode pulang-pergi (balik arah otomatis sore hari)</string>
+    <string name="use_nearest">Pakai stasiun terdekat (GPS)</string>
+    <string name="save">Simpan</string>
+    <string name="loading">Memuat…</string>
+    <string name="attribution">Data: Commute Data Platform (ODbL)</string>
+</resources>
